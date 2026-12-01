@@ -5,7 +5,7 @@ if __name__ == "__main__":
     print("=" * 65)
     print("AUTENTICAZIONE FACEBOOK PER MATERA HOUSE BOT")
     print("=" * 65)
-    print("Si aprirà una finestra del browser Chromium.")
+    print("Si aprirà una finestra di Google Chrome / Edge.")
     print("1. Accedi manualmente al tuo account Facebook di servizio.")
     print("2. Se Facebook ti chiede il codice 2FA/SMS, inseriscilo normalmente.")
     print("3. Appena sarai dentro la Home di Facebook, lo script salverà")

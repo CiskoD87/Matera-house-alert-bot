@@ -36,6 +36,18 @@ def ensure_session_file():
     return False
 
 
+async def _launch_browser(p, headless=True):
+    """Avvia Chrome di sistema, Edge di sistema o Chromium di Playwright come fallback."""
+    for ch in ("chrome", "msedge", None):
+        try:
+            if ch:
+                return await p.chromium.launch(headless=headless, channel=ch)
+            return await p.chromium.launch(headless=headless)
+        except Exception:
+            continue
+    raise RuntimeError("Nessun browser compatibile (Chrome/Edge/Chromium) trovato.")
+
+
 async def init_facebook_login():
     """
     Apre un browser visibile per consentire all'utente di effettuare il login manuale
@@ -44,12 +56,12 @@ async def init_facebook_login():
     try:
         from playwright.async_api import async_playwright
     except ImportError:
-        print("[Facebook Scraper] Playwright non è installato. Esegui: pip install playwright && playwright install chromium")
+        print("[Facebook Scraper] Playwright non è installato. Esegui: pip install playwright")
         return False
 
     os.makedirs(os.path.dirname(COOKIES_PATH), exist_ok=True)
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=False)
+        browser = await _launch_browser(p, headless=False)
         context = await browser.new_context(locale="it-IT")
         page = await context.new_page()
 
@@ -236,7 +248,7 @@ async def scrape_facebook_group_or_marketplace(target_url):
     try:
         from playwright.async_api import async_playwright
         async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=True)
+            browser = await _launch_browser(p, headless=True)
             context = await browser.new_context(storage_state=COOKIES_PATH, locale="it-IT")
             page = await context.new_page()
 
