@@ -309,6 +309,54 @@ def save_feedback(listing_id, user_id, rating, notes=None):
     conn.commit()
     conn.close()
 
+
+def get_listing_by_id(listing_id):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT l.*, s.name AS source_name, s.type AS source_type
+        FROM listings l
+        LEFT JOIN sources s ON l.source_id = s.id
+        WHERE l.id = ?
+    """, (listing_id,))
+    row = cursor.fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def get_listing_by_telegram_msg_id(telegram_message_id):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT l.*, s.name AS source_name, s.type AS source_type
+        FROM listings l
+        LEFT JOIN sources s ON l.source_id = s.id
+        WHERE l.telegram_message_id = ?
+    """, (telegram_message_id,))
+    row = cursor.fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def get_registered_chats(default_chat_id=None):
+    rules = get_rules()
+    chats = list(rules.get("registered_chats", []))
+    if default_chat_id:
+        cid_str = str(default_chat_id).strip()
+        if cid_str and cid_str not in [str(c) for c in chats]:
+            chats.append(cid_str)
+    return chats
+
+
+def register_chat_id(chat_id):
+    chats = get_registered_chats()
+    cid_str = str(chat_id).strip()
+    if cid_str and cid_str not in [str(c) for c in chats]:
+        chats.append(cid_str)
+        set_rule("registered_chats", chats)
+        return True
+    return False
+
 def get_favorites():
     conn = get_connection()
     cursor = conn.cursor()

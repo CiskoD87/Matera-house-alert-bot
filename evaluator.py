@@ -213,6 +213,17 @@ def evaluate_listing(item):
         return "SCARTATO", 0, [city_rejection], "Fuori Matera", 0
 
     # ==========================================
+    # 0b. REGOLE APPRESE DALL'UTENTE (Agenzie e Parole Escluse)
+    # ==========================================
+    for exc_ag in rules.get("excluded_agencies", []):
+        if exc_ag and (exc_ag.lower() in title or exc_ag.lower() in (item.get("url") or "").lower()):
+            return "SCARTATO", 0, [f"Agenzia/Fonte esclusa dall'utente ({exc_ag})"], None, 0
+
+    for exc_kw in rules.get("excluded_keywords", []):
+        if exc_kw and exc_kw.lower() in full_text:
+            return "SCARTATO", 0, [f"Escluso dalle tue regole ('{exc_kw}')"], None, 0
+
+    # ==========================================
     # 1. FILTRI DI SICUREZZA ASSOLUTI (Hard Exclusions)
     # ==========================================
     auction_keywords = ["asta", "giudiziaria", "tribunale fallimentare", "esecutivo", "custode"]
@@ -291,20 +302,24 @@ def evaluate_listing(item):
     # 4. CAMERE DA LETTO / LOCALI
     bedrooms = item.get("bedrooms") or 0
     rooms = item.get("rooms") or 0
-    if bedrooms >= 3 or rooms >= 4:
+    bedrooms_min = int(rules.get("bedrooms_min", 3))
+    rooms_min = bedrooms_min + 1
+    if bedrooms >= bedrooms_min or rooms >= rooms_min:
         satisfied_count += 1
     else:
         cam_desc = f"{bedrooms} camere" if bedrooms > 0 else (f"{rooms} vani" if rooms > 0 else "non specificate")
-        missing_params.append(f"Camere da letto: {cam_desc} (richieste 3 camere / min 4 vani)")
+        missing_params.append(f"Camere da letto: {cam_desc} (richieste {bedrooms_min} camere / min {rooms_min} vani)")
 
     # 5. BAGNI
     bathrooms = item.get("bathrooms") or 0
-    if bathrooms >= 2:
+    bathrooms_min = int(rules.get("bathrooms_min", 2))
+    if bathrooms >= bathrooms_min:
         satisfied_count += 1
     else:
-        missing_params.append(f"Bagni: {bathrooms if bathrooms > 0 else 'non specificati'} (richiesti almeno 2 bagni)")
+        missing_params.append(f"Bagni: {bathrooms if bathrooms > 0 else 'non specificati'} (richiesti almeno {bathrooms_min} bagni)")
 
     # 6. ASCENSORE
+    elevator_required = rules.get("elevator_required", True)
     has_elevator = item.get("has_elevator")
     floor_num = item.get("floor_number", 0)
     if re.search(r'\b(?:senza|no|privo di)\s+ascensore\b', full_text):
@@ -312,16 +327,25 @@ def evaluate_listing(item):
     elif has_elevator is None and re.search(r'\b(?:con|servito da|dotato di)\s+ascensore\b', full_text):
         has_elevator = True
 
-    if has_elevator is True or (floor_num == 1 and has_elevator is not False):
+    if not elevator_required or has_elevator is True or (floor_num == 1 and has_elevator is not False):
         satisfied_count += 1
     else:
         missing_params.append("Ascensore: Assente o non specificato")
 
-    # 7. PIANO (Escluso SOLO piano terra e seminterrato; piano rialzato AMMESSO!)
+    # 7. PIANO (Esclusi piano terra / seminterrato e opzionalmente rialzato in base alle regole)
     floor_str = (item.get("floor") or "").lower()
-    is_ground = "piano terra" in floor_str or "seminterrato" in floor_str or "piano s1" in full_text
-    if is_ground:
+    exclude_ground = rules.get("exclude_ground_floor", True)
+    exclude_semi = rules.get("exclude_semi_basement", True)
+    exclude_raised = rules.get("exclude_raised_floor", False)
+
+    is_semi = "seminterrato" in floor_str or "piano s1" in full_text or "seminterrato" in full_text
+    is_ground = "piano terra" in floor_str or "piano terra" in full_text
+    is_raised = "rialzato" in floor_str or "piano rialzato" in full_text
+
+    if (exclude_semi and is_semi) or (exclude_ground and is_ground):
         missing_params.append("Piano: Piano terra / Seminterrato escluso")
+    elif exclude_raised and is_raised:
+        missing_params.append("Piano: Piano rialzato escluso")
     else:
         satisfied_count += 1
 
@@ -341,8 +365,10 @@ def evaluate_listing(item):
     elif not has_garage and re.search(r'\b(?:con|dotato di|compreso|incluso)?\s*(?:garage|box auto|posto auto)\b', full_text):
         has_garage = 1
 
-    if tier == 1 and not has_garage:
-        missing_params.append("Garage/Posto Auto: Assente (previsto per Tier 1)")
+    garage_req_all = rules.get("garage_required_all", False)
+    garage_req_t1 = rules.get("garage_required_tier1", True)
+    if not has_garage and (garage_req_all or (tier == 1 and garage_req_t1)):
+        missing_params.append("Garage/Posto Auto: Assente")
 
     # ==========================================
     # CLASSIFICAZIONE

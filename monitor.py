@@ -54,14 +54,16 @@ async def run_scan(bot_instance=None, chat_id=None):
                 new_duplicates += 1
                 # Se è un doppione di un annuncio già inviato, possiamo aggiornarlo su Telegram
                 if bot_instance and chat_id and primary_ad.get("telegram_message_id"):
-                    try:
-                        await bot_instance.send_message(
-                            chat_id=chat_id,
-                            text=f"ℹ️ *Aggiornamento:* L'immobile a *{primary_ad.get('zone_name')}* ({primary_ad.get('price'):,.0f} €) è presente anche su:\n🔗 [{src_name}]({url})",
-                            parse_mode="Markdown"
-                        )
-                    except Exception as e:
-                        print(f"[Telegram Dup Notify Error] {e}")
+                    target_chats = chat_id if isinstance(chat_id, (list, tuple, set)) else [chat_id]
+                    for cid in target_chats:
+                        try:
+                            await bot_instance.send_message(
+                                chat_id=cid,
+                                text=f"ℹ️ *Aggiornamento:* L'immobile a *{primary_ad.get('zone_name')}* ({primary_ad.get('price'):,.0f} €) è presente anche su:\n🔗 [{src_name}]({url})",
+                                parse_mode="Markdown"
+                            )
+                        except Exception as e:
+                            print(f"[Telegram Dup Notify Error] {e}")
                 continue
 
             # Valutazione di Pertinenza
@@ -149,10 +151,13 @@ async def send_telegram_alert(bot, chat_id, item, listing_id):
 
     spazi_str = ", ".join(spazi_aperti) if spazi_aperti else "Nessuno specificato"
 
+    # Sanifica caratteri speciali Markdown nel titolo per evitare errori di invio
+    safe_title = (item.get("title") or "Immobile").replace("*", "").replace("_", " ").replace("`", "'")
+
     caption = (
         f"{badge} (Score: {item.get('score', 0):.0f}%)\n\n"
         f"{missing_section}\n"
-        f"🏠 *{item.get('title')}*\n"
+        f"🏠 *{safe_title}*\n"
         f"📍 *Zona:* {item.get('zone_name')} ({tier_label})\n"
         f"💰 *Prezzo:* {price_str}\n"
         f"📐 *Superficie:* {mq_str}\n"
@@ -161,47 +166,76 @@ async def send_telegram_alert(bot, chat_id, item, listing_id):
         f"🌿 *Spazi Aperti:* {spazi_str}\n"
         f"🅿️ *Garage/Posto Auto:* {garage_str}\n"
         f"🛋️ *Arredo:* {arredo_str}\n\n"
-        f"🔗 [Apri Annuncio Originale]({item.get('url')})"
+        f"🔗 [Apri Annuncio Originale]({item.get('url')})\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"💬 _Rispondi a questo messaggio con \"Non va bene perché...\" per affinare i filtri!_"
     )
 
-    # Pulsanti Interattivi
+    # Pulsanti Interattivi completi (stile Job Radar + Immobiliare)
     keyboard = [
         [
             InlineKeyboardButton("👍 Pertinente", callback_data=f"fb:like:{listing_id}"),
             InlineKeyboardButton("👎 Non Pertinente", callback_data=f"fb:dislike:{listing_id}"),
         ],
         [
-            InlineKeyboardButton("⭐ Salva nei Preferiti", callback_data=f"fb:star:{listing_id}"),
-            InlineKeyboardButton("🔗 Vedi Annuncio", url=item.get("url"))
+            InlineKeyboardButton("⭐ Salva Preferito", callback_data=f"fb:star:{listing_id}"),
+            InlineKeyboardButton("🚫 Escludi Agenzia", callback_data=f"fb:ban:{listing_id}"),
+        ],
+        [
+            InlineKeyboardButton("🔗 Vedi Annuncio Completo", url=item.get("url"))
         ]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
 
-    try:
-        if item.get("image_url") and item.get("image_url").startswith("http"):
-            msg = await bot.send_photo(
-                chat_id=chat_id,
-                photo=item["image_url"],
-                caption=caption[:1024],
-                parse_mode="Markdown",
-                reply_markup=reply_markup
-            )
-        else:
-            msg = await bot.send_message(
-                chat_id=chat_id,
-                text=caption,
-                parse_mode="Markdown",
-                reply_markup=reply_markup,
-                disable_web_page_preview=False
-            )
+    target_chats = chat_id if isinstance(chat_id, (list, tuple, set)) else [chat_id]
+    first_msg_id = None
 
-        # Salva telegram_message_id nel DB
-        from database import get_connection
-        conn = get_connection()
-        conn.cursor().execute("UPDATE listings SET telegram_message_id = ? WHERE id = ?", (msg.message_id, listing_id))
-        conn.commit()
-        conn.close()
+    for cid in target_chats:
+        try:
+            if item.get("image_url") and item.get("image_url").startswith("http"):
+                try:
+                    msg = await bot.send_photo(
+                        chat_id=cid,
+                        photo=item["image_url"],
+                        caption=caption[:1024],
+                        parse_mode="Markdown",
+                        reply_markup=reply_markup
+                    )
+                except Exception:
+                    msg = await bot.send_photo(
+                        chat_id=cid,
+                        photo=item["image_url"],
+                        caption=caption[:1024].replace("*", "").replace("_", ""),
+                        reply_markup=reply_markup
+                    )
+            else:
+                try:
+                    msg = await bot.send_message(
+                        chat_id=cid,
+                        text=caption,
+                        parse_mode="Markdown",
+                        reply_markup=reply_markup,
+                        disable_web_page_preview=False
+                    )
+                except Exception:
+                    msg = await bot.send_message(
+                        chat_id=cid,
+                        text=caption.replace("*", "").replace("_", ""),
+                        reply_markup=reply_markup,
+                        disable_web_page_preview=False
+                    )
+            if first_msg_id is None and msg:
+                first_msg_id = msg.message_id
+        except Exception as e:
+            print(f"[Telegram Alert Send Error per chat {cid}] {e}")
 
-    except Exception as e:
-        print(f"[Telegram Alert Send Error] {e}")
+    if first_msg_id is not None:
+        try:
+            from database import get_connection
+            conn = get_connection()
+            conn.cursor().execute("UPDATE listings SET telegram_message_id = ? WHERE id = ?", (first_msg_id, listing_id))
+            conn.commit()
+            conn.close()
+        except Exception as e:
+            print(f"[DB Update telegram_message_id Error] {e}")
 
