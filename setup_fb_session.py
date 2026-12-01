@@ -1,14 +1,16 @@
 import asyncio
-from scrapers.facebook_scraper import init_facebook_login
+from scrapers.facebook_scraper import init_facebook_login, COOKIES_PATH, RENDER_B64_PATH
 
 if __name__ == "__main__":
-    print("=" * 60)
+    print("=" * 65)
     print("AUTENTICAZIONE FACEBOOK PER MATERA HOUSE BOT")
-    print("=" * 60)
-    print("Si aprirà una finestra del browser.")
-    print("Accedi al tuo account Facebook secondario/dedicato.")
-    print("Una volta effettuato l'accesso, la sessione verrà salvata")
-    print("automaticamente in data/fb_session.json.")
-    print("=" * 60)
+    print("=" * 65)
+    print("Si aprirà una finestra del browser Chromium.")
+    print("1. Accedi manualmente al tuo account Facebook di servizio.")
+    print("2. Se Facebook ti chiede il codice 2FA/SMS, inseriscilo normalmente.")
+    print("3. Appena sarai dentro la Home di Facebook, lo script salverà")
+    print("   automaticamente la sessione in:")
+    print(f"   - {COOKIES_PATH} (per uso locale)")
+    print(f"   - {RENDER_B64_PATH} (codice pronto da incollare su Render)")
+    print("=" * 65)
     asyncio.run(init_facebook_login())
-

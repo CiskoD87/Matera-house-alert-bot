@@ -130,15 +130,25 @@ def init_db():
             )
         conn.commit()
 
-    # Popola fonti se vuoto
-    cursor.execute("SELECT COUNT(*) FROM sources")
-    if cursor.fetchone()[0] == 0:
-        for src in AGGREGATOR_SOURCES + AGENCY_SOURCES:
-            cursor.execute(
-                "INSERT OR IGNORE INTO sources (name, type, url, active) VALUES (?, ?, ?, ?)",
-                (src["name"], src["type"], src["url"], 1 if src.get("active", True) else 0)
-            )
-        conn.commit()
+    # Popola e allinea le fonti predefinite (rimuove eventuali URL obsoleti/errati)
+    cursor.execute("DELETE FROM sources WHERE url LIKE '%86-iconacasa-matera%'")
+    for src in AGGREGATOR_SOURCES + AGENCY_SOURCES:
+        cursor.execute(
+            "INSERT OR IGNORE INTO sources (name, type, url, active) VALUES (?, ?, ?, ?)",
+            (src["name"], src["type"], src["url"], 1 if src.get("active", True) else 0)
+        )
+        # Aggiorna URL se una fonte predefinita aveva un vecchio dominio non più valido
+        cursor.execute(
+            "UPDATE sources SET url = ? WHERE name = ? AND (url LIKE '%matera1.tecnocasa%' OR url LIKE '%matera1.tecnorete%')",
+            (src["url"], src["name"])
+        )
+    # Scarta eventuali vecchi annunci salvati per errore da filiali fuori Matera
+    cursor.execute("""
+        UPDATE listings
+        SET category = 'SCARTATO', rejection_reason = 'Fuori comune (annuncio non di Matera)'
+        WHERE lower(url) LIKE '%milano-%' OR lower(url) LIKE '%-bari.html%'
+    """)
+    conn.commit()
 
     conn.close()
 

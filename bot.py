@@ -281,11 +281,23 @@ async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE
     elif text == "📊 Statistiche":
         await stats_command(update, context)
     elif text.startswith("http://") or text.startswith("https://"):
-        add_source(f"Fonte Custom {text[:30]}", text, "custom")
-        await update.message.reply_text(
-            f"✅ *Nuova fonte aggiunta al monitoraggio!*\n🔗 `{text}`",
-            parse_mode="Markdown"
-        )
+        url_lower = text.lower()
+        if "facebook.com" in url_lower or "fb.com" in url_lower:
+            slug = text.rstrip("/").split("/")[-1][:28] or "gruppo"
+            src_name = f"Facebook ({slug})"
+            add_source(src_name, text, "facebook")
+            await update.message.reply_text(
+                f"✅ *Gruppo/Pagina Facebook aggiunto al monitoraggio!*\n"
+                f"📌 Nome: *{src_name}*\n🔗 `{text}`\n\n"
+                f"_Nota: assicurati che l'account di servizio sia iscritto al gruppo e che la sessione (`FB_SESSION_B64` su Render o `data/fb_session.json` in locale) sia attiva._",
+                parse_mode="Markdown"
+            )
+        else:
+            add_source(f"Fonte Custom {text[:30]}", text, "custom")
+            await update.message.reply_text(
+                f"✅ *Nuova fonte aggiunta al monitoraggio!*\n🔗 `{text}`",
+                parse_mode="Markdown"
+            )
     else:
         await update.message.reply_text(
             "Usa i pulsanti in basso oppure invia /help per la lista comandi.",

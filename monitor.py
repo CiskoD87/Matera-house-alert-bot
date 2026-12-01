@@ -35,10 +35,10 @@ async def run_scan(bot_instance=None, chat_id=None):
                 items = scrape_subito(src_url)
             elif "immobiliare.it" in src_url.lower():
                 items = scrape_immobiliare(src_url)
-            elif src_type == "agency":
-                items = scrape_agency_site(src_name, src_url)
-            elif src_type == "facebook":
+            elif src_type == "facebook" or "facebook.com" in src_url.lower() or "fb.com" in src_url.lower():
                 items = await scrape_facebook_group_or_marketplace(src_url)
+            elif src_type in ("agency", "custom"):
+                items = scrape_agency_site(src_name, src_url)
         except Exception as e:
             print(f"[Monitor] Errore scansione {src_name}: {e}")
             continue

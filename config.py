@@ -177,7 +177,8 @@ AGENCY_SOURCES = [
     {"name": "Barone Immobiliare", "type": "agency", "url": "https://baroneimmobiliare.com/", "active": True},
     {"name": "Casa Innova", "type": "agency", "url": "https://www.casainnova.it/", "active": True},
     {"name": "Gabetti Matera", "type": "agency", "url": "https://www.gabetti.it/agenzia/matera-centro", "active": True},
-    {"name": "Iconacasa Matera", "type": "agency", "url": "https://www.iconacasa.com/index.php/agenzie/companyproperties/86-iconacasa-matera", "active": True},
+    {"name": "Iconacasa Matera Nazionale", "type": "agency", "url": "https://www.iconacasa.com/index.php/agenzie/companyproperties/82-iconacasa-matera-nazionale", "active": True},
+    {"name": "Iconacasa Matera Centro Sud", "type": "agency", "url": "https://www.iconacasa.com/index.php/agenzie/companyproperties/146-iconacasa-matera-centro-sud", "active": True},
     {"name": "Idea Casa Matera", "type": "agency", "url": "https://www.ideacasamatera.it/", "active": True},
     {"name": "Ifim Casa", "type": "agency", "url": "https://www.ifimcasa.it/", "active": True},
     {"name": "Infinity Immobiliare", "type": "agency", "url": "https://www.infinityimmobiliare.it/", "active": True},
@@ -195,7 +196,7 @@ AGENCY_SOURCES = [
     {"name": "Tuttocasa Matera", "type": "agency", "url": "https://www.tuttocasamatera.it/", "active": True},
     {"name": "Stella Case", "type": "agency", "url": "https://stellacase.it/", "active": True},
     # Aggiunte da verifica sul territorio:
-    {"name": "Tecnocasa Matera", "type": "agency", "url": "https://matera1.tecnocasa.it/matera/matera/", "active": True},
-    {"name": "Tecnorete Matera", "type": "agency", "url": "https://matera1.tecnorete.it/", "active": True}
+    {"name": "Tecnocasa Matera", "type": "agency", "url": "https://www.tecnocasa.it/annunci/immobili/basilicata/matera/matera.html", "active": True},
+    {"name": "Tecnorete Matera", "type": "agency", "url": "https://www.tecnorete.it/annunci/immobili/basilicata/matera/matera.html", "active": True}
 ]
 
