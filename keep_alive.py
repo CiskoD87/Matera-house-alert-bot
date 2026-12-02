@@ -3,13 +3,20 @@ import json
 import threading
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
-BOT_VERSION = "2.3.0"
+BOT_VERSION = "2.4.0"
 
 
 class HealthCheckHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/health") or self.path.startswith("/version"):
-            body = json.dumps({"status": "ok", "version": BOT_VERSION, "bot": "Matera House Bot"}).encode("utf-8")
+            base_dir = os.path.dirname(os.path.abspath(__file__))
+            fb_ready = os.path.exists(os.path.join(base_dir, "data", "fb_session.json")) or bool(os.getenv("FB_SESSION_B64", "").strip())
+            body = json.dumps({
+                "status": "ok",
+                "version": BOT_VERSION,
+                "bot": "Matera House Bot",
+                "fb_configured": fb_ready
+            }).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-type", "application/json; charset=utf-8")
             self.end_headers()

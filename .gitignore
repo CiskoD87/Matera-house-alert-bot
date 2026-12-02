@@ -4,6 +4,8 @@ __pycache__/
 *.pyc
 data/fb_session.json
 data/fb_session_render_b64.txt
+data/fb_joined_groups.json
+data/fb_chrome_profile/
 data/*.db-journal
 .DS_Store
 

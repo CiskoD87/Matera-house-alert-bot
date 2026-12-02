@@ -200,3 +200,14 @@ AGENCY_SOURCES = [
     {"name": "Tecnorete Matera", "type": "agency", "url": "https://www.tecnorete.it/annunci/immobili/basilicata/matera/matera.html", "active": True}
 ]
 
+# Gruppi Facebook Immobiliari di Matera (richiedono sessione account di servizio in FB_SESSION_B64 / data/fb_session.json)
+FACEBOOK_SOURCES = [
+    {"name": "FB: Vendo-Fitto Case Matera", "type": "facebook", "url": "https://www.facebook.com/groups/2165161116967600/", "active": True},
+    {"name": "FB: Comprare e Vendere Casa a Matera", "type": "facebook", "url": "https://www.facebook.com/groups/474417166079988/", "active": True},
+    {"name": "FB: Matera - Affitto e Vendita", "type": "facebook", "url": "https://www.facebook.com/groups/matera.affittovendita/", "active": True},
+    {"name": "FB: Immobili Matera Solo Privati", "type": "facebook", "url": "https://www.facebook.com/groups/392753532048000/", "active": True},
+    {"name": "FB: Vendo e Compro Matera", "type": "facebook", "url": "https://www.facebook.com/groups/469669193129567/", "active": True},
+    {"name": "FB: Affitti Matera (Cerco/Offro)", "type": "facebook", "url": "https://www.facebook.com/groups/AFFITTI.MATERA/", "active": True},
+    {"name": "FB: Affitto Casa da Privato Matera", "type": "facebook", "url": "https://www.facebook.com/groups/affittoprivatomatera/", "active": True},
+]
+

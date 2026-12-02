@@ -1,7 +1,7 @@
 import sqlite3
 import os
 import json
-from config import DB_PATH, DEFAULT_RULES, DEFAULT_ZONES, AGGREGATOR_SOURCES, AGENCY_SOURCES
+from config import DB_PATH, DEFAULT_RULES, DEFAULT_ZONES, AGGREGATOR_SOURCES, AGENCY_SOURCES, FACEBOOK_SOURCES
 
 
 def get_connection():
@@ -23,7 +23,7 @@ def sync_sources_and_cleanup(conn=None):
     cursor = conn.cursor()
 
     cursor.execute("DELETE FROM sources WHERE url LIKE '%86-iconacasa%' OR lower(url) LIKE '%milano%'")
-    for src in AGGREGATOR_SOURCES + AGENCY_SOURCES:
+    for src in AGGREGATOR_SOURCES + AGENCY_SOURCES + FACEBOOK_SOURCES:
         cursor.execute(
             "INSERT OR IGNORE INTO sources (name, type, url, active) VALUES (?, ?, ?, ?)",
             (src["name"], src["type"], src["url"], 1 if src.get("active", True) else 0)
