@@ -252,7 +252,7 @@ def evaluate_listing(item):
 
     missing_params = []
     satisfied_count = 0
-    total_params = 8  # 8 parametri essenziali
+    total_params = 9  # 9 parametri complessivi (incluso Garage/Posto auto)
 
     # 1. ZONA & TIER
     zone_name, tier = detect_zone(full_text, item.get("zone_name", ""), item.get("url", ""))
@@ -358,7 +358,7 @@ def evaluate_listing(item):
     else:
         missing_params.append("Spazio Aperto: Nessun balcone o terrazzo specificato")
 
-    # GARAGE / POSTO AUTO (Bonus o filtro condizionale)
+    # 9. GARAGE / POSTO AUTO (Richiesto in Tier 1 o se impostato obbligatorio ovunque; soddisfatto d'ufficio negli altri Tier)
     has_garage = item.get("has_garage", 0)
     if re.search(r'\b(?:senza|no|privo di)\s+(?:garage|box|posto auto)\b', full_text):
         has_garage = 0
@@ -369,6 +369,11 @@ def evaluate_listing(item):
     garage_req_t1 = rules.get("garage_required_tier1", True)
     if not has_garage and (garage_req_all or (tier == 1 and garage_req_t1)):
         missing_params.append("Garage/Posto Auto: Assente")
+    else:
+        satisfied_count += 1
+
+    item["satisfied_count"] = satisfied_count
+    item["total_params"] = total_params
 
     # ==========================================
     # CLASSIFICAZIONE

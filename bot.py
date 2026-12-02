@@ -1,5 +1,6 @@
 import os
 import re
+import math
 import logging
 from datetime import time
 from dotenv import load_dotenv
@@ -25,14 +26,14 @@ from database import (
     init_db, get_rules, set_rule, get_zones, update_zone_tier,
     get_sources, add_source, toggle_source, save_feedback, get_favorites, get_stats,
     get_listing_by_id, get_listing_by_telegram_msg_id,
-    get_registered_chats, register_chat_id
+    get_registered_chats, register_chat_id, get_active_approved_listings
 )
 from feedback_learner import (
     learn_from_feedback, get_learned_state, add_excluded_agency,
     remove_last_learned_rule, remove_excluded_keyword
 )
-from monitor import run_scan
-from keep_alive import start_keep_alive
+from monitor import run_scan, prune_removed_listings
+from keep_alive import start_keep_alive, BOT_VERSION
 
 logging.basicConfig(format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -40,13 +41,15 @@ logger = logging.getLogger(__name__)
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "9269494568:AAH7iVb96yTjIALveW8LiKQPhIv_fJeH5KM")
 TARGET_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "67966940")
 
+PAGE_SIZE = 7
+
 # Tastiera persistente sempre visibile sotto la chat
 MAIN_KEYBOARD = ReplyKeyboardMarkup(
     [
-        ["🔍 Avvia Scansione Completa", "⭐ Preferiti"],
-        ["⚙️ Regole & Filtri", "🧠 Istruzioni & Memoria"],
-        ["📍 Zone & Tier", "📡 Fonti Monitorate"],
-        ["📊 Statistiche"]
+        ["🔍 Avvia Scansione Completa", "🏠 Annunci Trovati"],
+        ["⭐ Preferiti", "⚙️ Regole & Filtri"],
+        ["🧠 Istruzioni & Memoria", "📍 Zone & Tier"],
+        ["📡 Fonti Monitorate", "📊 Statistiche"]
     ],
     resize_keyboard=True
 )
@@ -70,6 +73,83 @@ async def safe_reply(message, text, reply_markup=None, disable_web_page_preview=
             disable_web_page_preview=disable_web_page_preview,
             do_quote=quote
         )
+
+
+def _build_found_listings_view(page: int = 0, only_top: bool = False):
+    """
+    Costruisce la classifica degli annunci già trovati e ancora attivi,
+    ordinati in modo decrescente per numero di parametri rispettati (9/9 -> 8/9 -> 7/9).
+    """
+    items = get_active_approved_listings(only_top=only_top, exclude_disliked=True)
+    stats = get_stats()
+    top_flag = 1 if only_top else 0
+
+    if not items:
+        msg = (
+            "🏠 *Annunci Trovati & Attivi:*\n\n"
+            "_Nessun annuncio attivo presente in archivio con questo filtro._\n"
+            "Premi *🔍 Avvia Scansione Completa* per cercare nuovi immobili!"
+        )
+        kb = [[InlineKeyboardButton("🚀 Avvia Scansione Ora", callback_data="cmd:scan_now")]]
+        if only_top:
+            kb.append([InlineKeyboardButton("📋 Mostra tutti (anche 7/9)", callback_data="lst:page:0:0")])
+        return msg, InlineKeyboardMarkup(kb)
+
+    total_pages = max(1, math.ceil(len(items) / PAGE_SIZE))
+    page = max(0, min(page, total_pages - 1))
+    start_idx = page * PAGE_SIZE
+    slice_items = items[start_idx:start_idx + PAGE_SIZE]
+
+    filter_lbl = "Solo Top (9/9 e 8/9)" if only_top else "Tutti gli idonei (da 9/9 a 7/9)"
+    lines = [
+        f"🏠 *Classifica Annunci Trovati ({len(items)} attivi)*",
+        f"📊 _Filtro: {filter_lbl} | Depennati perché rimossi: {stats.get('depennati', 0)}_\n"
+    ]
+
+    for idx, it in enumerate(slice_items, start=start_idx + 1):
+        sat = it.get("satisfied_count") or 0
+        tot = it.get("total_params") or 9
+        cat = it.get("category", "")
+        icon = "🌟" if cat == "PRIMA_SCELTA" else ("🟠" if cat == "QUASI_PERFETTO" else "🟡")
+
+        clean_title = (it.get("title") or "Immobile").replace("[", "(").replace("]", ")").replace("*", "").replace("_", " ")
+        if len(clean_title) > 58:
+            clean_title = clean_title[:55] + "..."
+
+        price_str = f"{it['price']:,.0f} €".replace(",", ".") if it.get("price") else "Tratt. ris."
+        mq_str = f"{it['mq']:.0f} mq" if it.get("mq") else "Mq N/D"
+        tier_num = it.get("tier") or 0
+        tier_str = f"T{tier_num}" if tier_num in (1, 2, 3) else "T0"
+        zone_str = (it.get("zone_name") or "Matera").replace("*", "").replace("_", " ")
+
+        rej = (it.get("rejection_reason") or "").strip()
+        if rej:
+            short_miss = ", ".join(m.split(":")[0].strip() for m in rej.split(";") if m.strip())
+            miss_line = f"\n   ⚠️ _Manca: {short_miss}_"
+        else:
+            miss_line = "\n   ✨ _Rispetta tutti i parametri!_"
+
+        lines.append(
+            f"*{idx}.* {icon} *{sat}/{tot} param.* — *{price_str}* | {mq_str}\n"
+            f"   🔗 [{clean_title}]({it.get('url', '#')})\n"
+            f"   📍 {zone_str} ({tier_str}){miss_line}"
+        )
+
+    kb = []
+    if total_pages > 1:
+        nav_row = []
+        if page > 0:
+            nav_row.append(InlineKeyboardButton("⬅️ Prec.", callback_data=f"lst:page:{page - 1}:{top_flag}"))
+        nav_row.append(InlineKeyboardButton(f"Pag. {page + 1}/{total_pages}", callback_data="noop"))
+        if page < total_pages - 1:
+            nav_row.append(InlineKeyboardButton("Succ. ➡️", callback_data=f"lst:page:{page + 1}:{top_flag}"))
+        kb.append(nav_row)
+
+    toggle_lbl = "📋 Mostra anche 7/9" if only_top else "🌟 Filtra solo Top (9/9 e 8/9)"
+    kb.append([InlineKeyboardButton(toggle_lbl, callback_data=f"lst:page:0:{0 if only_top else 1}")])
+    kb.append([InlineKeyboardButton("🔄 Verifica se ancora online (Depenna rimossi)", callback_data=f"lst:prune:{top_flag}")])
+
+    return "\n\n".join(lines[:2]) + "\n\n" + "\n\n".join(lines[2:]), InlineKeyboardMarkup(kb)
 
 
 def _build_rules_view():
@@ -168,7 +248,10 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     state = get_learned_state()
     inline_keyboard = [
-        [InlineKeyboardButton("🚀 Avvia Scansione Subito", callback_data="cmd:scan_now")],
+        [
+            InlineKeyboardButton("🚀 Scansione Ora", callback_data="cmd:scan_now"),
+            InlineKeyboardButton("🏠 Annunci Trovati", callback_data="lst:page:0:0")
+        ],
         [
             InlineKeyboardButton("⚙️ Regole & Filtri", callback_data="cmd:rules"),
             InlineKeyboardButton("🧠 Memoria Feedback", callback_data="cmd:memory")
@@ -177,16 +260,14 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     ]
 
     msg = (
-        "👋 *Benvenuto nel tuo Radar Immobiliare per Matera!*\n\n"
+        f"👋 *Benvenuto nel tuo Radar Immobiliare per Matera (v{BOT_VERSION})!*\n\n"
         f"✅ *Chat registrata:* `{chat_id}`\n"
         f"🧠 *Regole personalizzate in memoria:* *{len(state['learned_rules'])}* ({len(state['excluded_keywords'])} parole escluse)\n\n"
-        "⏰ *Scansioni automatiche giornaliere:*\n"
-        "• ☀️ Mattina: *08:30*\n"
-        "• 🌙 Sera: *20:30*\n\n"
-        "💡 *Novità interattive attive:*\n"
-        "• Premi 👍 / 👎 / ⭐ / 🚫 sotto ogni annuncio;\n"
-        "• *Rispondi (Reply)* a qualsiasi annuncio scrivendo _\"Non va bene perché...\"_ per insegnarmi cosa scartare;\n"
-        "• Scrivimi istruzioni libere in chat per cambiare budget, mq, zone o filtri!"
+        "⏰ *Scansioni automatiche giornaliere:* *08:30* e *20:30*\n\n"
+        "💡 *Funzioni attive:*\n"
+        "• *🏠 Annunci Trovati* (`/annunci`): classifica di tutti gli immobili trovati ordinati per parametri rispettati (`9/9` → `8/9` → `7/9`);\n"
+        "• *Depennamento automatico*: se un annuncio viene venduto o rimosso dal sito, sparisce automaticamente dalla lista;\n"
+        "• *Rispondi (Reply)* a qualsiasi annuncio con _\"Non va bene perché...\"_ o scrivimi istruzioni libere in chat!"
     )
     await safe_reply(update.message, msg, reply_markup=MAIN_KEYBOARD)
     await safe_reply(
@@ -211,7 +292,7 @@ async def handle_bot_added_to_group(update: Update, context: ContextTypes.DEFAUL
                 text=(
                     "🏠 *Matera House Bot attivo in questo gruppo!*\n\n"
                     "Invierò qui i nuovi annunci immobiliari di Matera alle *08:30* e alle *20:30*.\n"
-                    "Chiunque nel gruppo può cliccare 👍 / 👎 / ⭐ sugli annunci o *rispondere (Reply)* "
+                    "Usate `/annunci` per vedere la classifica aggiornata degli immobili attivi, oppure rispondete "
                     "a un annuncio scrivendo _\"Non va bene perché...\"_ per affinare insieme la ricerca!"
                 ),
                 parse_mode="Markdown"
@@ -222,7 +303,7 @@ async def trigger_scan(chat_id, bot):
     """Esegue la scansione completa e notifica l'esito."""
     status_msg = await bot.send_message(
         chat_id=chat_id,
-        text="⏳ *Avvio scansione completa di tutti i portali, gruppi e agenzie di Matera...*",
+        text="⏳ *Avvio scansione completa di portali, agenzie di Matera e verifica annunci rimossi...*",
         parse_mode="Markdown"
     )
 
@@ -230,12 +311,13 @@ async def trigger_scan(chat_id, bot):
 
     await status_msg.edit_text(
         f"✅ *Scansione completata!*\n\n"
-        f"• 🌟 Match Perfetti: *{res.get('approved_prime', 0)}*\n"
-        f"• 🟠 Quasi Perfetti (-1 parametro): *{res.get('approved_quasi', 0)}*\n"
-        f"• 🟡 Valutabili (-2 parametri): *{res.get('approved_valutabili', 0)}*\n"
+        f"• 🌟 Nuovi Match Perfetti (9/9): *{res.get('approved_prime', 0)}*\n"
+        f"• 🟠 Nuovi Quasi Perfetti (8/9): *{res.get('approved_quasi', 0)}*\n"
+        f"• 🟡 Nuovi Valutabili (7/9): *{res.get('approved_valutabili', 0)}*\n"
+        f"• 🧹 Annunci rimossi/venduti depennati: *{res.get('removed', 0)}*\n"
         f"• ♻️ Annunci duplicati unificati: *{res['duplicates']}*\n"
-        f"• 🗑️ Annunci scartati (fuori Matera, regole escluse o troppi difetti): *{res['rejected']}*\n\n"
-        f"_I prossimi controlli automatici avverranno alle 08:30 e alle 20:30._",
+        f"• 🗑️ Annunci scartati (fuori Matera o fuori target): *{res['rejected']}*\n\n"
+        f"👉 _Premi_ *🏠 Annunci Trovati* _(o invia `/annunci`) per vedere la classifica completa aggiornata!_",
         parse_mode="Markdown"
     )
 
@@ -247,22 +329,26 @@ async def check_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await trigger_scan(chat_id, context.bot)
 
 
+async def found_listings_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Comando /annunci (/trovati, /lista, /classifica): mostra gli annunci attivi ordinati per parametri rispettati."""
+    msg, markup = _build_found_listings_view(page=0, only_top=False)
+    await safe_reply(update.effective_message, msg, reply_markup=markup, disable_web_page_preview=True)
+
+
 async def rules_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Visualizza i parametri attivi con pulsantiera interattiva."""
     msg, markup = _build_rules_view()
-    target_msg = update.effective_message
-    await safe_reply(target_msg, msg, reply_markup=markup)
+    await safe_reply(update.effective_message, msg, reply_markup=markup)
 
 
 async def memory_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Mostra le regole apprese dai feedback e le esclusioni personalizzate."""
     msg, markup = _build_memory_view()
-    target_msg = update.effective_message
-    await safe_reply(target_msg, msg, reply_markup=markup)
+    await safe_reply(update.effective_message, msg, reply_markup=markup)
 
 
 async def add_rule_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Comando /regola <testo> (identico al bot chimico)."""
+    """Comando /regola <testo>."""
     rule_body = " ".join(context.args).strip()
     if not rule_body:
         await safe_reply(
@@ -377,17 +463,19 @@ async def sources_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def favorites_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Mostra gli annunci salvati nei preferiti."""
+    """Mostra gli annunci salvati nei preferiti (solo quelli ancora attivi)."""
     favs = get_favorites()
     if not favs:
-        await safe_reply(update.message, "Non hai ancora salvato nessun annuncio nei preferiti ⭐!")
+        await safe_reply(update.message, "Non hai annunci attivi salvati nei preferiti ⭐!")
         return
 
-    msg_lines = ["⭐ *I tuoi Annunci Preferiti:*\n"]
+    msg_lines = ["⭐ *I tuoi Annunci Preferiti (ancora disponibili):*\n"]
     for f in favs:
         p_str = f"{f['price']:,.0f} €".replace(",", ".") if f['price'] else "N/D"
-        clean_t = (f['title'] or "Immobile").replace("[", "(").replace("]", ")")
-        msg_lines.append(f"• [{clean_t}]({f['url']}) - *{p_str}* ({f['zone_name']})")
+        sat = f.get("satisfied_count") or 0
+        tot = f.get("total_params") or 9
+        clean_t = (f['title'] or "Immobile").replace("[", "(").replace("]", ")").replace("*", "").replace("_", " ")
+        msg_lines.append(f"• `{sat}/{tot}` [{clean_t}]({f['url']}) - *{p_str}* ({f['zone_name']})")
 
     await safe_reply(update.message, "\n".join(msg_lines), disable_web_page_preview=True)
 
@@ -397,14 +485,15 @@ async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     stats = get_stats()
     learned = get_learned_state()
     msg = (
-        "📊 *Statistiche Monitoraggio:* \n\n"
+        f"📊 *Statistiche Monitoraggio (v{BOT_VERSION}):* \n\n"
         f"• Annunci totali esaminati: *{stats['total']}*\n"
-        f"• 🌟 Prima Scelta (Match 100%): *{stats.get('prima_scelta', 0)}*\n"
-        f"• 🟠 Quasi Perfetti (-1 parametro): *{stats.get('quasi_perfetto', 0)}*\n"
-        f"• 🟡 Valutabili (-2 parametri): *{stats.get('valutabile', 0)}*\n"
+        f"• 🌟 Prima Scelta attivi (9/9): *{stats.get('prima_scelta', 0)}*\n"
+        f"• 🟠 Quasi Perfetti attivi (8/9): *{stats.get('quasi_perfetto', 0)}*\n"
+        f"• 🟡 Valutabili attivi (7/9): *{stats.get('valutabile', 0)}*\n"
+        f"• 🧹 Depennati (venduti/rimossi dai siti): *{stats.get('depennati', 0)}*\n"
         f"• ♻️ Doppioni identificati e unificati: *{stats['duplicati']}*\n"
         f"• 🗑️ Annunci scartati: *{stats['scartati']}*\n"
-        f"• ⭐ Immobili salvati nei preferiti: *{stats['preferiti']}*\n"
+        f"• ⭐ Immobili attivi nei preferiti: *{stats['preferiti']}*\n"
         f"• 🧠 Regole apprese dai tuoi feedback: *{len(learned['learned_rules'])}*"
     )
     await safe_reply(update.message, msg)
@@ -421,7 +510,7 @@ def _updated_listing_keyboard(listing_id, listing_url, status_label):
 
 
 async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Gestisce tutti i click sui pulsanti inline (feedback, regolazione parametri, fonti)."""
+    """Gestisce tutti i click sui pulsanti inline (classifica annunci, depennamento, feedback, parametri, fonti)."""
     query = update.callback_query
     data = query.data or ""
 
@@ -433,6 +522,34 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.answer("Avvio scansione...")
         chat_id = update.effective_chat.id
         await trigger_scan(chat_id, context.bot)
+
+    elif data.startswith("lst:page:"):
+        await query.answer()
+        _, _, p_str, top_str = data.split(":")
+        msg, markup = _build_found_listings_view(page=int(p_str), only_top=(top_str == "1"))
+        try:
+            await query.edit_message_text(msg, parse_mode="Markdown", reply_markup=markup, disable_web_page_preview=True)
+        except Exception:
+            await safe_reply(query.message, msg, reply_markup=markup, disable_web_page_preview=True)
+
+    elif data.startswith("lst:prune:"):
+        top_str = data.split(":")[2]
+        await query.answer("Verifico tutti i link sui portali...")
+        try:
+            await query.edit_message_text("⏳ *Verifica in corso sui portali originali...* Controllo se tutti gli annunci in lista sono ancora disponibili.", parse_mode="Markdown")
+        except Exception:
+            pass
+        removed = await prune_removed_listings()
+        msg, markup = _build_found_listings_view(page=0, only_top=(top_str == "1"))
+        header_note = (
+            f"🧹 *Verifica completata: depennati {len(removed)} annunci non più disponibili!*\n\n"
+            if removed else "✅ *Verifica completata: tutti gli annunci in lista sono ancora online!*\n\n"
+        )
+        full_msg = header_note + msg
+        try:
+            await query.edit_message_text(full_msg, parse_mode="Markdown", reply_markup=markup, disable_web_page_preview=True)
+        except Exception:
+            await safe_reply(query.message, full_msg, reply_markup=markup, disable_web_page_preview=True)
 
     elif data == "cmd:rules":
         await query.answer()
@@ -515,15 +632,15 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         elif action == "dislike":
             save_feedback(listing_id, user_id, "dislike")
-            await query.answer("👎 Segnato non pertinente! Rispondi al messaggio per spiegare il motivo.")
+            await query.answer("👎 Segnato non pertinente e rimosso dalla tua classifica!")
             await query.edit_message_reply_markup(
                 reply_markup=_updated_listing_keyboard(listing_id, listing_url, "❌ Valutato: Non pertinente 👎")
             )
             await safe_reply(
                 query.message,
-                "👎 Ho segnato questo annuncio come *non pertinente*.\n"
+                "👎 Ho segnato questo annuncio come *non pertinente* (e l'ho tolto dalla tua lista `/annunci`).\n"
                 "💬 _Rispondi (Reply) direttamente alla scheda dell'immobile scrivendo perché non va bene "
-                "(es. «È una mansarda», «Su due livelli», «Escludi via Cererie», «Troppo piccolo») così aggiorno subito i filtri!_",
+                "(es. «È una mansarda», «Su due livelli», «Escludi via Cererie») così aggiorno subito i filtri!_",
                 quote=True
             )
 
@@ -542,7 +659,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
 
         elif action == "ban":
-            # Estrae il nome agenzia se è una fonte agenzia, evitando di spegnere interi portali come Subito/Immobiliare
             title_str = listing.get("title") or ""
             m_ag = re.match(r'^\[([^\]]+)\]', title_str)
             src_type = listing.get("source_type")
@@ -584,13 +700,17 @@ async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     text = update.message.text.strip()
+    t_low = text.lower()
     chat_id = update.effective_chat.id
     chat_type = update.effective_chat.type
     register_chat_id(chat_id)
 
-    # 1. Pulsanti della tastiera persistente
+    # 1. Pulsanti della tastiera persistente e richieste di visualizzazione lista
     if text == "🔍 Avvia Scansione Completa":
         await trigger_scan(chat_id, context.bot)
+        return
+    if text == "🏠 Annunci Trovati" or t_low in ("annunci", "annunci trovati", "lista annunci", "classifica", "mostra annunci"):
+        await found_listings_command(update, context)
         return
     if text in ("⭐ Preferiti", "⭐ I Miei Preferiti"):
         await favorites_command(update, context)
@@ -613,8 +733,7 @@ async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE
 
     # 2. Aggiunta rapida di un nuovo URL (Gruppo Facebook o Sito Agenzia)
     if text.startswith("http://") or text.startswith("https://"):
-        url_lower = text.lower()
-        if "facebook.com" in url_lower or "fb.com" in url_lower:
+        if "facebook.com" in t_low or "fb.com" in t_low:
             slug = text.rstrip("/").split("/")[-1][:28] or "gruppo"
             src_name = f"Facebook ({slug})"
             add_source(src_name, text, "facebook")
@@ -650,7 +769,7 @@ async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE
         "ascensore", "rialzato", "piano terra", "garage", "box", "tier", "sposta",
         "includi", "aggiungi", "accetta", "cerca"
     )
-    if chat_type == "private" or any(tr in text.lower() for tr in instruction_triggers):
+    if chat_type == "private" or any(tr in t_low for tr in instruction_triggers):
         confirm = learn_from_feedback(text)
         await safe_reply(update.message, confirm, quote=True)
 
@@ -667,7 +786,7 @@ async def scheduled_scanner_job(context: ContextTypes.DEFAULT_TYPE):
             try:
                 await context.bot.send_message(
                     chat_id=cid,
-                    text="⏰ *Scansione Programmata in corso...* Sto controllando i nuovi annunci su portali, gruppi e agenzie di Matera.",
+                    text="⏰ *Scansione Programmata in corso...* Controllo nuovi annunci a Matera e verifico quelli non più disponibili.",
                     parse_mode="Markdown"
                 )
             except Exception as e:
@@ -675,11 +794,16 @@ async def scheduled_scanner_job(context: ContextTypes.DEFAULT_TYPE):
 
         res = await run_scan(bot_instance=context.bot, chat_id=chats)
         if res["approved"] == 0:
+            removed_note = f", {res.get('removed', 0)} rimossi depennati" if res.get("removed") else ""
             for cid in chats:
                 try:
                     await context.bot.send_message(
                         chat_id=cid,
-                        text=f"ℹ️ *Nessun nuovo annuncio idoneo* in questo momento ({res['rejected']} esaminati e scartati, {res['duplicates']} già noti).\nProssimo controllo alle 08:30 / 20:30.",
+                        text=(
+                            f"ℹ️ *Nessun nuovo annuncio idoneo* in questo momento "
+                            f"({res['rejected']} scartati, {res['duplicates']} già noti{removed_note}).\n"
+                            f"Usa `/annunci` per rivedere gli immobili attivi ordinati per punteggio."
+                        ),
                         parse_mode="Markdown"
                     )
                 except Exception as e:
@@ -694,10 +818,14 @@ def main():
 
     application = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
 
-    # Handlers Comandi (inclusi tutti gli alias del bot chimico + setter numerici)
+    # Handlers Comandi
     application.add_handler(CommandHandler("start", start_command))
     application.add_handler(CommandHandler("help", start_command))
     application.add_handler(CommandHandler("profilo", start_command))
+    application.add_handler(CommandHandler("annunci", found_listings_command))
+    application.add_handler(CommandHandler("trovati", found_listings_command))
+    application.add_handler(CommandHandler("lista", found_listings_command))
+    application.add_handler(CommandHandler("classifica", found_listings_command))
     application.add_handler(CommandHandler("regole", rules_command))
     application.add_handler(CommandHandler("parametri", rules_command))
     application.add_handler(CommandHandler("memoria", memory_command))
@@ -724,7 +852,7 @@ def main():
     # Handler Callback Pulsanti Inline
     application.add_handler(CallbackQueryHandler(callback_handler))
 
-    # Handler Messaggi di Testo (Pulsanti tastiera persistente, Reply agli annunci e istruzioni libere)
+    # Handler Messaggi di Testo
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text_message))
 
     # Scheduler: 8:30 Mattina e 20:30 Sera (Fuso Orario Italiano)
@@ -736,7 +864,7 @@ def main():
         job_queue.run_daily(scheduled_scanner_job, time=time_evening, name="evening_scan")
         logger.info("[Scheduler] Configurato per le 08:30 e le 20:30 (Europe/Rome).")
 
-    print("[Matera House Bot] Bot riavviato e aggiornato con Feedback Learner. In ascolto...")
+    print(f"[Matera House Bot v{BOT_VERSION}] Bot riavviato e aggiornato. In ascolto...")
     application.run_polling()
 
 
